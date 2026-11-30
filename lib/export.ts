@@ -957,14 +957,19 @@ export interface InformeLogisticoData {
   // Excluye a los clientes de retornosAbiertosResumenClientesGrandes.
   retornosAbiertosDetalle: Array<{
     guia: string;
+    // Guía ORIGINAL (la devolución) de la que viene este retorno.
+    guiaOriginal: string | null;
     cliente: string | null;
     entidad: string | null;
     oficinaDestino: string | null;
     estadoGuia: string | null;
   }>;
-  // Para clientes de volumen muy alto, solo el total — el desglose folio
-  // por folio haría el informe inmanejable.
+  // Para clientes de volumen muy alto, solo el total en el cuerpo del
+  // informe — el folio por folio va únicamente en el anexo.
   retornosAbiertosResumenClientesGrandes: Array<{ cliente: string; cantidad: number }>;
+  // Relación COMPLETA de retornos abiertos (todos los clientes, incluidos los
+  // de volumen alto) — es lo que se imprime en el anexo.
+  retornosAbiertosAnexo: InformeLogisticoData['retornosAbiertosDetalle'];
   // Indemnizaciones cuyas guías caen dentro del período/carga actual del
   // informe (cruce contra la tabla `indemnizaciones`, por número de guía).
   indemnizacionesPeriodo: Array<{
@@ -1003,6 +1008,77 @@ export function tablaIndemnizacionesHtml(filas: InformeLogisticoData['indemnizac
                     .join('')}
                 </tbody>
               </table>`;
+}
+
+// Máximo de retornos abiertos que se listan dentro del cuerpo del informe.
+// Por encima de esto solo se muestra la cantidad con la leyenda "consultar
+// anexo", y el detalle completo va en un anexo al final del PDF.
+export const MAX_RETORNOS_EN_LISTADO = 20;
+
+function tablaRetornosAbiertosHtml(filas: InformeLogisticoData['retornosAbiertosDetalle'], claseTabla = ''): string {
+  return `<table class="${claseTabla}">
+                <thead><tr><th>Guía Retorno</th><th>Guía Original</th><th>Cliente</th><th>Entidad</th><th>Oficina Destino</th><th>Estado</th></tr></thead>
+                <tbody>
+                  ${filas
+                    .map(
+                      (g) => `
+                    <tr>
+                      <td class="celda-fuerte">${escapeHtml(g.guia)}</td>
+                      <td>${escapeHtml(g.guiaOriginal || '—')}</td>
+                      <td>${escapeHtml(g.cliente || '—')}</td>
+                      <td>${escapeHtml(g.entidad || '—')}</td>
+                      <td>${escapeHtml(g.oficinaDestino || '—')}</td>
+                      <td>${escapeHtml(g.estadoGuia || '—')}</td>
+                    </tr>`
+                    )
+                    .join('')}
+                </tbody>
+              </table>`;
+}
+
+// Cuerpo del informe: hasta MAX_RETORNOS_EN_LISTADO se listan los retornos
+// (con su guía original); si son más, solo la cantidad y "consultar anexo".
+export function listadoRetornosAbiertosHtml(
+  filas: InformeLogisticoData['retornosAbiertosDetalle'],
+  hayClientesGrandes = false
+): string {
+  if (!filas.length) return '';
+  if (filas.length > MAX_RETORNOS_EN_LISTADO) {
+    return `<div style="background:#F5F3FF;border:1px solid #C4B5FD;border-radius:6px;padding:10px 14px;font-size:13px;">
+              <b>${filas.length.toLocaleString('es-MX')}</b> retornos abiertos${hayClientesGrandes ? ' (demás clientes)' : ''} — <b>consultar anexo</b>
+            </div>`;
+  }
+  return tablaRetornosAbiertosHtml(filas);
+}
+
+// ¿Hace falta anexo? Sí cuando el cuerpo mandó a consultarlo: el listado de
+// los demás clientes pasa de MAX_RETORNOS_EN_LISTADO, o hay clientes de
+// volumen alto (UPS, MENVELO) cuyo folio por folio solo va en el anexo.
+export function hayAnexoRetornosAbiertos(
+  data: Pick<InformeLogisticoData, 'retornosAbiertosDetalle' | 'retornosAbiertosResumenClientesGrandes'>
+): boolean {
+  return data.retornosAbiertosDetalle.length > MAX_RETORNOS_EN_LISTADO || data.retornosAbiertosResumenClientesGrandes.length > 0;
+}
+
+// Anexo al final del PDF con la relación COMPLETA (todos los clientes),
+// ordenada por cliente y guía.
+export function anexoRetornosAbiertosHtml(
+  data: Pick<InformeLogisticoData, 'retornosAbiertosDetalle' | 'retornosAbiertosResumenClientesGrandes' | 'retornosAbiertosAnexo'>
+): string {
+  if (!hayAnexoRetornosAbiertos(data)) return '';
+  const filas = [...data.retornosAbiertosAnexo].sort(
+    (a, b) => (a.cliente || '').localeCompare(b.cliente || '') || a.guia.localeCompare(b.guia)
+  );
+  return `<div style="page-break-before: always;">
+      <style>
+        .anexo-retornos thead { display: table-header-group; }
+        .anexo-retornos tr { page-break-inside: avoid; break-inside: avoid; }
+      </style>
+      <div class="seccion">
+        <div class="seccion-titulo">Anexo — Relación de Retornos Abiertos <span style="font-weight:400;color:#94A3B8;">(${filas.length.toLocaleString('es-MX')})</span></div>
+        ${tablaRetornosAbiertosHtml(filas, 'anexo-retornos')}
+      </div>
+    </div>`;
 }
 
 function colorEfectividadInforme(valor: number | null): string {
@@ -1639,7 +1715,7 @@ export function exportInformeLogisticoPDF(data: InformeLogisticoData, ventanaExi
                     (r) => `
                   <div style="background:#FEF3E2;border:1px solid #FDBA74;border-radius:6px;padding:6px 12px;font-size:12px;">
                     <b>${escapeHtml(r.cliente)}</b>: ${r.cantidad.toLocaleString('es-MX')} retornos abiertos
-                    <span style="color:#94A3B8;">(volumen alto — sin desglose)</span>
+                    <span style="color:#94A3B8;">(volumen alto — consultar anexo)</span>
                   </div>`
                   )
                   .join('')}
@@ -1648,23 +1724,7 @@ export function exportInformeLogisticoPDF(data: InformeLogisticoData, ventanaExi
         }
         ${
           data.retornosAbiertosDetalle.length
-            ? `<table>
-                <thead><tr><th>Guía Retorno</th><th>Cliente</th><th>Entidad</th><th>Oficina Destino</th><th>Estado</th></tr></thead>
-                <tbody>
-                  ${data.retornosAbiertosDetalle
-                    .map(
-                      (g) => `
-                    <tr>
-                      <td class="celda-fuerte">${escapeHtml(g.guia)}</td>
-                      <td>${escapeHtml(g.cliente || '—')}</td>
-                      <td>${escapeHtml(g.entidad || '—')}</td>
-                      <td>${escapeHtml(g.oficinaDestino || '—')}</td>
-                      <td>${escapeHtml(g.estadoGuia || '—')}</td>
-                    </tr>`
-                    )
-                    .join('')}
-                </tbody>
-              </table>`
+            ? listadoRetornosAbiertosHtml(data.retornosAbiertosDetalle, data.retornosAbiertosResumenClientesGrandes.length > 0)
             : !data.retornosAbiertosResumenClientesGrandes.length
               ? `<div style="font-size:12px;color:#94A3B8;">No hay retornos abiertos en este corte.</div>`
               : ''
@@ -1864,6 +1924,8 @@ export function exportInformeLogisticoPDF(data: InformeLogisticoData, ventanaExi
         </div>
       </div>
 
+
+      ${anexoRetornosAbiertosHtml(data)}
 
       <div class="footer">VIGÍA — Panel de Control Operativo · AFIMEX</div>
 

@@ -475,6 +475,9 @@ export default function ResumenModule({
         const retorno = g.retorno_guia ? retornoPorGuia.get(g.retorno_guia) : undefined;
         return {
           guia: g.retorno_guia || g.guia,
+          // `g` es la guía ORIGINAL (la devolución): su número es el que
+          // liga el retorno con la guía de la que viene.
+          guiaOriginal: g.guia,
           cliente: g.cliente,
           entidad: retorno?.entidad_destinatario ?? g.entidad_destinatario,
           oficinaDestino: retorno?.oficina_destino ?? g.oficina_destino,
@@ -485,9 +488,11 @@ export default function ResumenModule({
       cliente,
       cantidad: retornosAbiertosCompleto.filter((r) => r.cliente === cliente).length,
     })).filter((r) => r.cantidad > 0);
-    const retornosAbiertosDetalle = retornosAbiertosCompleto
-      .filter((r) => !r.cliente || !CLIENTES_RETORNO_SOLO_TOTAL.includes(r.cliente))
-      .slice(0, 50);
+    // Lista COMPLETA (sin tope): si pasa de MAX_RETORNOS_EN_LISTADO el informe
+    // muestra solo la cantidad y manda al anexo, que debe traerlos todos.
+    const retornosAbiertosDetalle = retornosAbiertosCompleto.filter(
+      (r) => !r.cliente || !CLIENTES_RETORNO_SOLO_TOTAL.includes(r.cliente)
+    );
 
     // Conciliación de COD e Indemnizaciones — viven en tablas aparte de
     // Supabase (no vienen en el prop `guias`). Para conciliación se manda
@@ -667,6 +672,9 @@ export default function ResumenModule({
       conciliacionDiferenciaDetalle: conciliacionDetallePendienteYDiferencia.diferencia,
       guiasAbiertasDetalle,
       retornosAbiertosDetalle,
+      // Relación COMPLETA (incluye UPS/MENVELO, que en el cuerpo van solo como
+      // total): es la que se imprime en el anexo.
+      retornosAbiertosAnexo: retornosAbiertosCompleto,
       retornosAbiertosResumenClientesGrandes,
       indemnizacionesPeriodo,
     }, ventana);
