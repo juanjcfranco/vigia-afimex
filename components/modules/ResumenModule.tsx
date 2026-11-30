@@ -587,11 +587,14 @@ export default function ResumenModule({
         .then((j) =>
           (j.indemnizaciones || [])
             .filter((ind: { guias: string[] }) => ind.guias.some((g) => guiasDelPeriodo.has(g)))
-            .map((ind: { folio: string; guias: string[]; cliente: string | null; importe: number | null; estado: string; tipo_incidencia: string | null }) => ({
+            .map((ind: { folio: string; guias: string[]; cliente: string | null; indemnizacion: number | null; estado: string; tipo_incidencia: string | null }) => ({
               folio: ind.folio,
               guias: ind.guias,
               cliente: ind.cliente,
-              importe: ind.importe,
+              // Monto de la INDEMNIZACIÓN marcado en el módulo de
+              // Indemnizaciones — no `importe`, que es el valor declarado
+              // de la guía (mercancía), un dato distinto.
+              indemnizacion: ind.indemnizacion,
               estado: ind.estado,
               tipoIncidencia: ind.tipo_incidencia,
             }))

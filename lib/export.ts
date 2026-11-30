@@ -900,7 +900,14 @@ export interface InformeLogisticoData {
   temporalidadGeneral: Omit<FilaTemporalidad, 'key'> | null;
   // Top 5 ciudades que más tardan en resolver (Recibido Oficina →
   // Confirmación), con el CP más frecuente de cada una como referencia.
-  topCiudadesDiasEntrega: Array<{ ciudad: string; cp: string | null; promedioDias: number; totalGuias: number }>;
+  topCiudadesDiasEntrega: Array<{
+    ciudad: string;
+    cp: string | null;
+    promedioDias: number;
+    totalGuias: number;
+    cpGuias?: number;
+    cpPromedioDias?: number | null;
+  }>;
   // Top 10 CÓDIGOS POSTALES (no ciudades) con más días para entregar —
   // más granular, se muestra en columnas para no ocupar tanto espacio.
   topCodigosPostalesDiasEntrega: Array<{ cp: string; ciudad: string | null; promedioDias: number; totalGuias: number }>;
@@ -964,10 +971,38 @@ export interface InformeLogisticoData {
     folio: string;
     guias: string[];
     cliente: string | null;
-    importe: number | null;
+    // Monto de la indemnización marcado en el módulo (no el valor declarado de la guía).
+    indemnizacion: number | null;
     estado: string;
     tipoIncidencia: string | null;
   }>;
+}
+
+// Tabla de "Indemnizaciones del Período" del Informe Logístico. Muestra el
+// monto de la INDEMNIZACIÓN marcado en el módulo (columna "Indemnización"),
+// no el valor declarado de la guía; sin monto capturado se muestra "—".
+export function tablaIndemnizacionesHtml(filas: InformeLogisticoData['indemnizacionesPeriodo']): string {
+  if (!filas.length) {
+    return `<div style="font-size:12px;color:#94A3B8;">No hay indemnizaciones registradas para las guías de este período.</div>`;
+  }
+  return `<table>
+                <thead><tr><th>Folio</th><th>Guía(s)</th><th>Cliente</th><th>Tipo</th><th>Estado</th><th>Indemnización</th></tr></thead>
+                <tbody>
+                  ${filas
+                    .map(
+                      (i) => `
+                    <tr>
+                      <td class="celda-fuerte">${escapeHtml(i.folio)}</td>
+                      <td>${escapeHtml(i.guias.join(', '))}</td>
+                      <td>${escapeHtml(i.cliente || '—')}</td>
+                      <td>${escapeHtml(i.tipoIncidencia || '—')}</td>
+                      <td>${escapeHtml(i.estado)}</td>
+                      <td>${i.indemnizacion ? i.indemnizacion.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }) : '—'}</td>
+                    </tr>`
+                    )
+                    .join('')}
+                </tbody>
+              </table>`;
 }
 
 function colorEfectividadInforme(valor: number | null): string {
@@ -1638,28 +1673,7 @@ export function exportInformeLogisticoPDF(data: InformeLogisticoData, ventanaExi
 
       <div class="seccion" style="margin-bottom:18px;">
         <div class="seccion-titulo">Indemnizaciones del Período <span style="font-weight:400;color:#94A3B8;">(${data.indemnizacionesPeriodo.length.toLocaleString('es-MX')})</span></div>
-        ${
-          data.indemnizacionesPeriodo.length
-            ? `<table>
-                <thead><tr><th>Folio</th><th>Guía(s)</th><th>Cliente</th><th>Tipo</th><th>Estado</th><th>Importe</th></tr></thead>
-                <tbody>
-                  ${data.indemnizacionesPeriodo
-                    .map(
-                      (i) => `
-                    <tr>
-                      <td class="celda-fuerte">${escapeHtml(i.folio)}</td>
-                      <td>${escapeHtml(i.guias.join(', '))}</td>
-                      <td>${escapeHtml(i.cliente || '—')}</td>
-                      <td>${escapeHtml(i.tipoIncidencia || '—')}</td>
-                      <td>${escapeHtml(i.estado)}</td>
-                      <td>${i.importe !== null ? i.importe.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }) : '—'}</td>
-                    </tr>`
-                    )
-                    .join('')}
-                </tbody>
-              </table>`
-            : `<div style="font-size:12px;color:#94A3B8;">No hay indemnizaciones registradas para las guías de este período.</div>`
-        }
+        ${tablaIndemnizacionesHtml(data.indemnizacionesPeriodo)}
       </div>
 
       <div class="secciones">
@@ -1696,10 +1710,10 @@ export function exportInformeLogisticoPDF(data: InformeLogisticoData, ventanaExi
       <div class="secciones">
         <div class="seccion">
           <div class="seccion-titulo">Top 5 Ciudades — Días para Entregar</div>
-          <div style="font-size:10px;color:#94A3B8;margin-bottom:8px;">Recibido Oficina → Confirmación · CP más frecuente de cada ciudad</div>
+          <div style="font-size:10px;color:#94A3B8;margin-bottom:8px;">Recibido Oficina → Confirmación · Prom. y Guías son de TODA la ciudad (todos sus CP); el CP principal muestra sus propias cifras</div>
           <table>
             <thead>
-              <tr><th>Ciudad</th><th>CP</th><th>Prom. Días</th><th>Guías</th></tr>
+              <tr><th>Ciudad</th><th>CP principal</th><th>Prom. Días</th><th>Guías</th></tr>
             </thead>
             <tbody>
               ${data.topCiudadesDiasEntrega
@@ -1707,7 +1721,11 @@ export function exportInformeLogisticoPDF(data: InformeLogisticoData, ventanaExi
                   (c) => `
                 <tr>
                   <td class="celda-fuerte">${escapeHtml(c.ciudad)}</td>
-                  <td>${c.cp ? escapeHtml(c.cp) : '—'}</td>
+                  <td>${c.cp ? escapeHtml(c.cp) : '—'}${
+                    c.cp && c.cpGuias
+                      ? `<div style="font-size:9px;color:#64748B;font-weight:400;">${c.cpGuias.toLocaleString('es-MX')} guía${c.cpGuias === 1 ? '' : 's'} · ${c.cpPromedioDias}d en este CP</div>`
+                      : ''
+                  }</td>
                   <td style="font-weight:800;color:#DC2626;">${c.promedioDias}d</td>
                   <td>${c.totalGuias.toLocaleString('es-MX')}</td>
                 </tr>`
@@ -1731,7 +1749,7 @@ export function exportInformeLogisticoPDF(data: InformeLogisticoData, ventanaExi
         data.topCodigosPostalesDiasEntrega.length
           ? `<div class="seccion" style="margin-bottom:18px;">
               <div class="seccion-titulo">Top 10 Códigos Postales — Días para Entregar</div>
-              <div style="font-size:10px;color:#94A3B8;margin-bottom:8px;">Recibido Oficina → Confirmación · ciudad más frecuente de cada CP</div>
+              <div style="font-size:10px;color:#94A3B8;margin-bottom:8px;">Recibido Oficina → Confirmación · cifras por CP (solo CP con 5 o más guías) · ciudad más frecuente de cada CP</div>
               <div style="display:flex;gap:12px;align-items:flex-start;">
                 ${repartirEnColumnas(data.topCodigosPostalesDiasEntrega, 2)
                   .map(
