@@ -5,7 +5,7 @@ import { Guia, Indemnizacion, EstadoIndemnizacion, ContactoOficina } from '@/lib
 import { useSortableTable } from '@/lib/useSortableTable';
 import SortableTh from '@/components/SortableTh';
 import IndemnizacionModal from '@/components/IndemnizacionModal';
-import { exportIndemnizacionPDF } from '@/lib/export';
+import { exportIndemnizacionPDF, exportToExcel, exportToPDF, ColumnaExport } from '@/lib/export';
 import { enviarIndemnizacionPorCorreo } from '@/lib/indemnizacionCorreo';
 
 const ESTADO_COLOR: Record<EstadoIndemnizacion, string> = {
@@ -97,12 +97,68 @@ export default function IndemnizacionesModule({ guias }: { guias: Guia[] }) {
         return i.cargo_afimex;
       case 'estado':
         return i.estado;
+      case 'cierre':
+        return i.pay_ref;
       case 'fecha':
         return i.fecha;
       default:
         return null;
     }
   });
+
+  // ---- Exportación de la tabla (lo que se ve: filtro por estado + orden) ----
+  const moneda = (n: number | null) =>
+    n ? n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN' }) : '—';
+  // Con qué se CERRÓ el caso: la forma elegida en el caso ("Pago" o "Nota de
+  // crédito") y su folio/referencia (pay_ref, que se captura al marcar el caso
+  // como PAGADA). Mientras no esté pagado y no tenga folio, no hay cierre.
+  const esNotaCredito = (i: Indemnizacion) => i.tipo_indemnizacion === 'Nota de crédito';
+  const sinCierre = (i: Indemnizacion) => i.estado !== 'PAGADA' && !i.pay_ref;
+  const cierreTexto = (i: Indemnizacion) =>
+    sinCierre(i) ? '—' : `${i.tipo_indemnizacion || 'Pago'}: ${i.pay_ref || 'sin folio'}`;
+  // Excel: TODOS los datos del caso; los montos van como número (no texto)
+  // para poder sumarlos y filtrarlos en la hoja.
+  const columnasExcel: ColumnaExport<Indemnizacion>[] = [
+    { header: 'Folio', value: (i) => i.folio },
+    { header: 'Guía(s)', value: (i) => i.guias.join(', ') },
+    { header: 'Cliente', value: (i) => i.cliente || '' },
+    { header: 'Estado', value: (i) => i.estado },
+    { header: 'Tipo de incidencia', value: (i) => i.tipo_incidencia || '' },
+    { header: 'Fecha del caso', value: (i) => i.fecha || '' },
+    { header: 'Fecha del movimiento', value: (i) => i.fecha_mov || '' },
+    { header: 'Oficina', value: (i) => i.oficina || '' },
+    { header: 'Tipo de destino', value: (i) => i.tipo_destino || '' },
+    { header: 'Oficina de incidencia', value: (i) => i.oficina_incidencia || '' },
+    { header: 'Importe declarado', value: (i) => i.importe ?? '' },
+    { header: 'Indemnización', value: (i) => i.indemnizacion ?? '' },
+    { header: 'Recuperable', value: (i) => i.recuperable ?? '' },
+    { header: 'Cargo AFIMEX', value: (i) => i.cargo_afimex ?? '' },
+    { header: 'Tipo de indemnización', value: (i) => i.tipo_indemnizacion || '' },
+    { header: 'Nota de crédito (folio)', value: (i) => (esNotaCredito(i) ? i.pay_ref || '' : '') },
+    { header: 'Referencia de pago', value: (i) => (esNotaCredito(i) ? '' : i.pay_ref || '') },
+    { header: 'Último escaneo — ubicación', value: (i) => i.scan_loc || '' },
+    { header: 'Último escaneo — fecha', value: (i) => i.scan_dt || '' },
+    { header: 'Último escaneo — usuario', value: (i) => i.scan_user || '' },
+    { header: 'Último escaneo — estatus', value: (i) => i.scan_estatus || '' },
+    { header: 'Investigación', value: (i) => i.investigacion || '' },
+  ];
+  // PDF: las columnas de la tabla en pantalla (más no cabrían en la hoja).
+  const columnasPdf: ColumnaExport<Indemnizacion>[] = [
+    { header: 'Folio', value: (i) => i.folio },
+    { header: 'Guía(s)', value: (i) => i.guias.join(', ') },
+    { header: 'Cliente', value: (i) => i.cliente || '—' },
+    { header: 'Oficina', value: (i) => i.oficina || '—' },
+    { header: 'Tipo', value: (i) => i.tipo_incidencia || '—' },
+    { header: 'Indemnización', value: (i) => moneda(i.indemnizacion) },
+    { header: 'Cargo AFIMEX', value: (i) => moneda(i.cargo_afimex) },
+    { header: 'Estado', value: (i) => i.estado },
+    { header: 'Nota de crédito / Pago', value: (i) => cierreTexto(i) },
+    { header: 'Fecha', value: (i) => i.fecha || '—' },
+  ];
+  const nombreExport = filtroEstado ? `Indemnizaciones ${filtroEstado}` : 'Indemnizaciones';
+  const tituloPdf = `${nombreExport.replace('Indemnizaciones ', 'Indemnizaciones — ')} · ${sorted.length.toLocaleString('es-MX')} caso(s) · Indemnización ${moneda(
+    sorted.reduce((sum, i) => sum + (i.indemnizacion || 0), 0)
+  )} · Cargo AFIMEX ${moneda(sorted.reduce((sum, i) => sum + (i.cargo_afimex || 0), 0))}`;
 
   function toggleOne(id: string) {
     const next = new Set(seleccionadas);
@@ -282,6 +338,25 @@ export default function IndemnizacionesModule({ guias }: { guias: Guia[] }) {
               {e} <span className="font-bold">{kpisPorEstado[e] || 0}</span>
             </button>
           ))}
+          <div className="ml-auto flex items-center gap-2 whitespace-nowrap pl-3">
+            <span className="text-[11px] text-[var(--vg-text2)]">{sorted.length.toLocaleString('es-MX')} caso(s)</span>
+            <button
+              onClick={() => exportToExcel(sorted, columnasExcel, nombreExport)}
+              disabled={!sorted.length}
+              className="text-[11px] font-semibold text-[var(--vg-text2)] border border-[var(--vg-border)] rounded-md px-2.5 py-1.5 bg-white disabled:opacity-40"
+              title="Descarga los casos que ves (según el filtro y el orden), con todos sus datos"
+            >
+              ⬇ Excel
+            </button>
+            <button
+              onClick={() => exportToPDF(sorted, columnasPdf, tituloPdf)}
+              disabled={!sorted.length}
+              className="text-[11px] font-semibold text-[var(--vg-text2)] border border-[var(--vg-border)] rounded-md px-2.5 py-1.5 bg-white disabled:opacity-40"
+              title="Abre la tabla lista para imprimir o guardar como PDF"
+            >
+              🖨 PDF
+            </button>
+          </div>
         </div>
 
         <div className="max-h-[600px] overflow-y-auto vg-scroll">
@@ -303,6 +378,7 @@ export default function IndemnizacionesModule({ guias }: { guias: Guia[] }) {
                 <SortableTh label="Indemnización" sortKey="indemnizacion" currentKey={sortKey} currentDir={sortDir} onSort={requestSort} />
                 <SortableTh label="Cargo AFIMEX" sortKey="cargo" currentKey={sortKey} currentDir={sortDir} onSort={requestSort} />
                 <SortableTh label="Estado" sortKey="estado" currentKey={sortKey} currentDir={sortDir} onSort={requestSort} />
+                <SortableTh label="Nota de crédito / Pago" sortKey="cierre" currentKey={sortKey} currentDir={sortDir} onSort={requestSort} />
                 <SortableTh label="Fecha" sortKey="fecha" currentKey={sortKey} currentDir={sortDir} onSort={requestSort} />
                 <th>Acciones</th>
               </tr>
@@ -310,7 +386,7 @@ export default function IndemnizacionesModule({ guias }: { guias: Guia[] }) {
             <tbody>
               {cargando && (
                 <tr>
-                  <td colSpan={11} className="text-center text-[var(--vg-text3)] py-6">
+                  <td colSpan={12} className="text-center text-[var(--vg-text3)] py-6">
                     Cargando casos...
                   </td>
                 </tr>
@@ -333,6 +409,20 @@ export default function IndemnizacionesModule({ guias }: { guias: Guia[] }) {
                     <td>
                       <EstadoBadge estado={i.estado} />
                     </td>
+                    <td>
+                      {sinCierre(i) ? (
+                        '—'
+                      ) : (
+                        <>
+                          <div className={`text-[10.5px] font-bold ${esNotaCredito(i) ? 'text-[#7C3AED]' : 'text-[var(--vg-text2)]'}`}>
+                            {i.tipo_indemnizacion || 'Pago'}
+                          </div>
+                          <div className="font-mono text-[11px]">
+                            {i.pay_ref || <span className="text-[var(--vg-text3)]">sin folio</span>}
+                          </div>
+                        </>
+                      )}
+                    </td>
                     <td>{i.fecha || '—'}</td>
                     <td className="whitespace-nowrap">
                       <button
@@ -354,7 +444,7 @@ export default function IndemnizacionesModule({ guias }: { guias: Guia[] }) {
                 ))}
               {!cargando && !filas.length && (
                 <tr>
-                  <td colSpan={11} className="text-center text-[var(--vg-text3)] py-6">
+                  <td colSpan={12} className="text-center text-[var(--vg-text3)] py-6">
                     No hay casos de indemnización con este filtro
                   </td>
                 </tr>
