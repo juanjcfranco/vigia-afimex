@@ -2,8 +2,8 @@
 
 import { useMemo, useState } from 'react';
 import { Guia } from '@/lib/types';
-import { esGuiaOriginal, normalizarClave, obtenerRegion } from '@/lib/business-logic';
-import { CAPACIDAD_OFICINAS, FACTOR_SABADO } from '@/lib/capacidadOficinas';
+import { esGuiaOriginal, normalizarClave, tipoDeOficina } from '@/lib/business-logic';
+import { CAPACIDAD_OFICINAS } from '@/lib/capacidadOficinas';
 import {
   ComposedChart,
   Bar,
@@ -29,7 +29,7 @@ import KpiCard from '@/components/KpiCard';
 //   · COD    → la guía trae monto COD (cod > 0)
 //   · UPS    → cliente United Parcel Service
 //   · NO COD → todo lo demás
-// Lunes–viernes = capacidad normal; sábado = capacidad × FACTOR_SABADO;
+// Lunes–viernes = capacidad 'día normal' del archivo; sábado = columna 'sábado' del archivo;
 // domingo = sin capacidad definida (no se evalúa).
 // ============================================================
 
@@ -38,6 +38,8 @@ type Clase = 'cod' | 'noCod' | 'ups';
 const CLASES: { key: Clase; label: string; color: string }[] = [{ key: 'cod', label: 'COD', color: '#B45309' }];
 const COLOR_CAPACIDAD = '#DC2626';
 const TODAS = '__RED__';
+// Oficinas propias vs concesionarios (según el catálogo de regiones de VIGIA).
+type Tipo = 'oficinas' | 'concesionarios';
 
 const esCod = (g: Guia) => (g.cod ?? 0) > 0;
 
@@ -45,11 +47,6 @@ const esCod = (g: Guia) => (g.cod ?? 0) > 0;
 function diaSemana(fecha: string): number {
   const [a, m, d] = fecha.split('-').map(Number);
   return new Date(Date.UTC(a, (m || 1) - 1, d || 1)).getUTCDay();
-}
-function factorDia(fecha: string): number {
-  const dow = diaSemana(fecha);
-  if (dow === 0) return 0;
-  return dow === 6 ? FACTOR_SABADO : 1;
 }
 const NOMBRE_DIA = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 function fechaCorta(f: string): string {
@@ -75,23 +72,31 @@ interface DiaOficina extends Conteo {
   capNoCod: number;
   capUps: number;
   capTotal: number;
+  domingo: boolean; // domingo: sin capacidad definida, no se evalúa
   usoPct: number | null; // total / capTotal * 100 (null si no hay capacidad ese día)
   excedido: boolean; // total > capTotal
   excedente: number; // guías por encima de la capacidad total
   clasesExcedidas: string[];
 }
 
-const capVacia = { cod: 0, noCod: 0, ups: 0 };
+// Capacidad COD tal cual el archivo: día normal y sábado. Domingo = 0.
+interface CapCod {
+  cod: number;
+  codSab: number;
+}
+const capVacia: CapCod = { cod: 0, codSab: 0 };
 
-function armarDia(fecha: string, c: Conteo, cap: Conteo): DiaOficina {
-  const f = factorDia(fecha);
-  const capCod = cap.cod * f;
-  const capNoCod = cap.noCod * f;
-  const capUps = cap.ups * f;
+function armarDia(fecha: string, c: Conteo, cap: CapCod): DiaOficina {
+  const dow = diaSemana(fecha);
+  const capCod = dow === 0 ? 0 : dow === 6 ? cap.codSab : cap.cod;
+  const capNoCod = 0;
+  const capUps = 0;
   // Solo COD: el "total" y la capacidad total son los de COD.
   const capTotal = capCod;
   const total = c.cod;
-  const evalua = capTotal > 0;
+  const domingo = dow === 0;
+  // Lun–sáb siempre se evalúa; si la capacidad del archivo es 0, cualquier guía COD la sobrepasa.
+  const evalua = !domingo;
   const clasesExcedidas: string[] = [];
   return {
     fecha,
@@ -101,7 +106,8 @@ function armarDia(fecha: string, c: Conteo, cap: Conteo): DiaOficina {
     capNoCod,
     capUps,
     capTotal,
-    usoPct: evalua ? (total / capTotal) * 100 : null,
+    domingo,
+    usoPct: evalua && capTotal > 0 ? (total / capTotal) * 100 : null,
     excedido: evalua && total > capTotal + 1e-9,
     excedente: evalua ? Math.max(0, total - capTotal) : 0,
     clasesExcedidas,
@@ -113,6 +119,7 @@ interface ResumenOficina {
   region: string;
   capDia: number;
   capCod: number;
+  capCodSab: number;
   capNoCod: number;
   capUps: number;
   recibidas: number;
@@ -131,15 +138,17 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
   const [region, setRegion] = useState<string>('TODAS');
   const [soloExcedidas, setSoloExcedidas] = useState(false);
   const [seleccion, setSeleccion] = useState<string>(TODAS);
+  const [tipo, setTipo] = useState<Tipo>('oficinas');
 
   // Capacidad por oficina (clave normalizada → capacidad).
   const capPorOficina = useMemo(() => {
-    const m = new Map<string, { oficina: string; region: string; cap: Conteo }>();
+    const m = new Map<string, { oficina: string; region: string; tipo: Tipo; cap: CapCod }>();
     CAPACIDAD_OFICINAS.forEach((c) =>
       m.set(normalizarClave(c.oficina), {
         oficina: c.oficina,
         region: c.region,
-        cap: { cod: c.cod, noCod: c.noCod, ups: c.ups },
+        tipo: tipoDeOficina(c.oficina) === 'Concesionario' ? 'concesionarios' : 'oficinas',
+        cap: { cod: c.cod, codSab: c.codSab },
       })
     );
     return m;
@@ -163,6 +172,8 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
         sin.set(nombre, (sin.get(nombre) || 0) + 1);
         return;
       }
+      // Solo el tipo elegido (oficinas o concesionarios); el otro se omite en silencio.
+      if (capPorOficina.get(k)!.tipo !== tipo) return;
       const fecha = g.recibido_oficina as string;
       let dias = por.get(k);
       if (!dias) {
@@ -174,7 +185,7 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
       dias.set(fecha, c);
     });
     return { porOficina: por, sinCapacidad: sin };
-  }, [base, capPorOficina]);
+  }, [base, capPorOficina, tipo]);
 
   // Detalle diario de cada oficina evaluada.
   const diasPorOficina = useMemo(() => {
@@ -196,7 +207,7 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
     diasPorOficina.forEach((dias, k) => {
       const info = capPorOficina.get(k)!;
       const recibidas = dias.reduce((s, d) => s + d.total, 0);
-      const evaluados = dias.filter((d) => d.capTotal > 0);
+      const evaluados = dias.filter((d) => !d.domingo);
       const excedidos = evaluados.filter((d) => d.excedido);
       const pico = dias.reduce((m, d) => (d.total > m.total ? d : m), dias[0]);
       const picoPct = evaluados.reduce<number | null>(
@@ -208,8 +219,9 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
         region: info.region,
         capDia: info.cap.cod,
         capCod: info.cap.cod,
-        capNoCod: info.cap.noCod,
-        capUps: info.cap.ups,
+        capCodSab: info.cap.codSab,
+        capNoCod: 0,
+        capUps: 0,
         recibidas,
         dias: dias.length,
         promedio: dias.length ? recibidas / dias.length : 0,
@@ -253,9 +265,9 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
   const diasSel: DiaOficina[] = useMemo(() => {
     if (oficinaSel !== TODAS) return diasPorOficina.get(normalizarClave(oficinaSel)) || [];
     const acumulado = new Map<string, Conteo>();
-    let capRed: Conteo = { ...capVacia };
+    let capRed: CapCod = { ...capVacia };
     resumenFiltrado.forEach((r) => {
-      capRed = { cod: capRed.cod + r.capCod, noCod: capRed.noCod + r.capNoCod, ups: capRed.ups + r.capUps };
+      capRed = { cod: capRed.cod + r.capCod, codSab: capRed.codSab + r.capCodSab };
       (diasPorOficina.get(normalizarClave(r.oficina)) || []).forEach((d) => {
         const c = acumulado.get(d.fecha) || { cod: 0, noCod: 0, ups: 0 };
         c.cod += d.cod;
@@ -307,11 +319,12 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
     {
       header: 'Estatus',
       value: (d: DiaOficina) =>
-        d.capTotal === 0 ? 'Domingo (no se evalúa)' : d.excedido ? 'SOBREPASA' : 'OK',
+        d.domingo ? 'Domingo (no se evalúa)' : d.excedido ? 'SOBREPASA' : 'OK',
     },
   ];
 
-  const nombreSel = oficinaSel === TODAS ? (region === 'TODAS' ? 'Red completa' : `Región ${region}`) : oficinaSel;
+  const etiquetaTodas = region === 'TODAS' ? (tipo === 'oficinas' ? 'Todas las oficinas' : 'Todos los concesionarios') : `Región ${region}`;
+  const nombreSel = oficinaSel === TODAS ? etiquetaTodas : oficinaSel;
   const diasSelExcedidos = diasSel.filter((d) => d.excedido);
   const sinCapLista = Array.from(sinCapacidad.entries()).sort((a, b) => b[1] - a[1]);
 
@@ -321,7 +334,7 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
         <KpiCard
           title="Oficinas evaluadas"
           value={kpis.evaluadas.toLocaleString('es-MX')}
-          subtitle={`Con capacidad COD definida · ${n0(base.length - kpis.sinCap)} guía(s) COD recibidas · originales`}
+          subtitle={`${tipo === 'oficinas' ? 'Oficinas' : 'Concesionarios'} con capacidad COD · ${n0(resumen.reduce((t, r) => t + r.recibidas, 0))} guía(s) COD recibidas · originales`}
           accentColor="#1E3A8A"
         />
         <KpiCard
@@ -346,8 +359,23 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
 
       <div className="bg-white rounded-lg border border-[var(--vg-border)] p-4">
         <div className="flex items-center justify-between flex-wrap gap-2 mb-2">
-          <div className="font-bold text-[12.5px]">Capacidad COD vs. Recibido Oficina — por oficina destino</div>
+          <div className="font-bold text-[12.5px]">Capacidad COD vs. Recibido Oficina — por {tipo === 'oficinas' ? 'oficina' : 'concesionario'} destino</div>
           <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex gap-1 bg-[var(--vg-bg)] p-1 rounded-md" data-testid="selector-tipo">
+              {(['oficinas', 'concesionarios'] as Tipo[]).map((t) => (
+                <button
+                  key={t}
+                  onClick={() => {
+                    setTipo(t);
+                    setRegion('TODAS');
+                    setSeleccion(TODAS);
+                  }}
+                  className={`text-[11.5px] font-semibold px-3 py-1 rounded ${tipo === t ? 'bg-white shadow-sm text-[var(--vg-blue)]' : 'text-[var(--vg-text2)]'}`}
+                >
+                  {t === 'oficinas' ? 'Oficinas' : 'Concesionarios'}
+                </button>
+              ))}
+            </div>
             <select
               value={region}
               onChange={(e) => setRegion(e.target.value)}
@@ -448,7 +476,7 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
             {diasSel.length > 0 && (
               <span className="font-normal text-[var(--vg-text2)]">
                 {' '}
-                · {diasSelExcedidos.length} día(s) sobrepasan de {diasSel.filter((d) => d.capTotal > 0).length}
+                · {diasSelExcedidos.length} día(s) sobrepasan de {diasSel.filter((d) => !d.domingo).length}
               </span>
             )}
           </div>
@@ -458,7 +486,7 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
               onChange={(e) => setSeleccion(e.target.value)}
               className="text-[11.5px] border border-[var(--vg-border)] rounded px-2 py-1 bg-white"
             >
-              <option value={TODAS}>{region === 'TODAS' ? 'Red completa' : `Región ${region}`}</option>
+              <option value={TODAS}>{etiquetaTodas}</option>
               {resumenFiltrado
                 .slice()
                 .sort((a, b) => a.oficina.localeCompare(b.oficina))
@@ -521,11 +549,11 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
                   <tr key={d.fecha} className={d.excedido ? 'bg-red-50' : ''}>
                     <td>{fechaLarga(d.fecha)}</td>
                     <td className="font-semibold">
-                      {d.total} / {n1(d.capTotal)}
+                      {d.total} / {n0(d.capTotal)}
                     </td>
                     <td>{d.usoPct === null ? '—' : `${d.usoPct.toFixed(0)}%`}</td>
                     <td>
-                      {d.capTotal === 0 ? (
+                      {d.domingo ? (
                         <span className="text-[var(--vg-text2)]">Domingo · no se evalúa</span>
                       ) : d.excedido ? (
                         <span className="text-red-600 font-bold">SOBREPASA (+{n0(d.excedente)})</span>
