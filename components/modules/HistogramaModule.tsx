@@ -23,6 +23,7 @@ import { exportToExcel, exportToPDF } from '@/lib/export';
 import { useSortableTable } from '@/lib/useSortableTable';
 import SortableTh from '@/components/SortableTh';
 import KpiCard from '@/components/KpiCard';
+import CapacidadOficinasPanel from '@/components/modules/CapacidadOficinasPanel';
 
 type Vista = 'total' | 'oficina' | 'entidad' | 'cliente';
 // Fecha con la que se ubica cada guía en el eje X: cuándo la recibió Afimex
@@ -76,6 +77,8 @@ export default function HistogramaModule({ guias }: { guias: Guia[] }) {
   const [modoDesglose, setModoDesglose] = useState<ModoDesglose>('comparativo');
   const [topOficinas, setTopOficinas] = useState<number>(TOP_N);
   const [unidad, setUnidad] = useState<Unidad>('guias');
+  // 'volumen' = histograma actual; 'capacidad' = Recibido Oficina vs capacidad diaria por oficina.
+  const [modoVista, setModoVista] = useState<'volumen' | 'capacidad'>('volumen');
 
   // Fecha de cada guía según la base elegida. Devuelve siempre 'YYYY-MM-DD'
   // (las guías ya se filtran abajo para garantizar que existe).
@@ -296,8 +299,35 @@ export default function HistogramaModule({ guias }: { guias: Guia[] }) {
         : `Cliente${columnasSerie.includes('Otras') ? ` (Top ${TOP_CLIENTES})` : ''}`;
   const tituloBase = base === 'plataforma' ? 'Guías por Día — Fecha Plataforma' : 'Guías Asignadas por Día — Fecha Documentación';
 
+  const selectorModo = (
+    <div className="flex gap-1 bg-[var(--vg-bg)] p-1 rounded-md w-fit" data-testid="selector-modo-histograma">
+      <button
+        onClick={() => setModoVista('volumen')}
+        className={`text-[11.5px] font-semibold px-3 py-1 rounded ${modoVista === 'volumen' ? 'bg-white shadow-sm text-[var(--vg-blue)]' : 'text-[var(--vg-text2)]'}`}
+      >
+        Volumen
+      </button>
+      <button
+        onClick={() => setModoVista('capacidad')}
+        className={`text-[11.5px] font-semibold px-3 py-1 rounded ${modoVista === 'capacidad' ? 'bg-white shadow-sm text-[var(--vg-blue)]' : 'text-[var(--vg-text2)]'}`}
+      >
+        Capacidad COD por oficina (Recibido Oficina)
+      </button>
+    </div>
+  );
+
+  if (modoVista === 'capacidad') {
+    return (
+      <div className="p-4 pb-0 space-y-0">
+        {selectorModo}
+        <CapacidadOficinasPanel guias={guias} />
+      </div>
+    );
+  }
+
   return (
     <div className="p-4 space-y-4">
+      {selectorModo}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <KpiCard
           title={base === 'plataforma' ? 'Guías Recibidas' : 'Guías Asignadas'}
