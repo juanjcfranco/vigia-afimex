@@ -127,7 +127,9 @@ interface ResumenOficina {
   promedio: number;
   pico: number;
   fechaPico: string;
-  picoPct: number | null;
+  picoPct: number | null; // % de capacidad DEL MISMO día pico (guías pico ÷ capacidad de ese día)
+  maxPct: number | null; // mayor % de uso de cualquier día (puede ser otro día, p.ej. un sábado)
+  fechaMaxPct: string;
   diasExcedidos: number;
   pctDiasExcedidos: number;
   excedente: number;
@@ -210,8 +212,10 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
       const evaluados = dias.filter((d) => !d.domingo);
       const excedidos = evaluados.filter((d) => d.excedido);
       const pico = dias.reduce((m, d) => (d.total > m.total ? d : m), dias[0]);
-      const picoPct = evaluados.reduce<number | null>(
-        (m, d) => (d.usoPct !== null && (m === null || d.usoPct > m) ? d.usoPct : m),
+      // % del día pico: el mismo día del pico, no el mejor % de otro día.
+      const picoPct = pico && !pico.domingo && pico.capTotal > 0 ? pico.usoPct : null;
+      const diaMaxPct = evaluados.reduce<DiaOficina | null>(
+        (m, d) => (d.usoPct !== null && (m === null || d.usoPct > (m.usoPct ?? 0)) ? d : m),
         null
       );
       filas.push({
@@ -228,6 +232,8 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
         pico: pico?.total || 0,
         fechaPico: pico?.fecha || '',
         picoPct,
+        maxPct: diaMaxPct?.usoPct ?? null,
+        fechaMaxPct: diaMaxPct?.fecha || '',
         diasExcedidos: excedidos.length,
         pctDiasExcedidos: evaluados.length ? (excedidos.length / evaluados.length) * 100 : 0,
         excedente: excedidos.reduce((s, d) => s + d.excedente, 0),
@@ -253,6 +259,7 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
       if (key === 'oficina') return r.oficina;
       if (key === 'region') return r.region;
       if (key === 'picoPct') return r.picoPct ?? -1;
+      if (key === 'maxPct') return r.maxPct ?? -1;
       return (r as unknown as Record<string, number>)[key] ?? 0;
     },
     'diasExcedidos',
@@ -285,17 +292,43 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
     const conExceso = resumen.filter((r) => r.diasExcedidos > 0);
     const diasOficinaExcedidos = resumen.reduce((s, r) => s + r.diasExcedidos, 0);
     const peor = resumen.reduce<ResumenOficina | null>(
-      (m, r) => (r.picoPct !== null && (!m || (m.picoPct ?? 0) < r.picoPct) ? r : m),
+      (m, r) => (r.maxPct !== null && (!m || (m.maxPct ?? 0) < r.maxPct) ? r : m),
       null
     );
     const sinCap = Array.from(sinCapacidad.values()).reduce((s, n) => s + n, 0);
     return { evaluadas: resumen.length, conExceso: conExceso.length, diasOficinaExcedidos, peor, sinCap };
   }, [resumen, sinCapacidad]);
 
-  const datosGrafica = useMemo(
-    () => diasSel.map((d) => ({ ...d, label: fechaCorta(d.fecha), capacidad: Math.round(d.capTotal * 10) / 10 })),
-    [diasSel]
-  );
+  // Capacidad de la serie graficada (una oficina, o la suma de las del filtro).
+  const capSel: CapCod = useMemo(() => {
+    if (oficinaSel !== TODAS) return capPorOficina.get(normalizarClave(oficinaSel))?.cap || capVacia;
+    return resumenFiltrado.reduce<CapCod>(
+      (a, r) => ({ cod: a.cod + r.capCod, codSab: a.codSab + r.capCodSab }),
+      { ...capVacia }
+    );
+  }, [oficinaSel, capPorOficina, resumenFiltrado]);
+
+  // Calendario COMPLETO del rango (también días sin recibo) para que se vea el
+  // patrón semanal de la capacidad: lun–vie = día normal, sáb = columna
+  // sábado del archivo, domingo = sin capacidad (la línea se corta).
+  const datosGrafica = useMemo(() => {
+    if (!diasSel.length) return [];
+    const porFecha = new Map(diasSel.map((d) => [d.fecha, d]));
+    const [a0, m0, d0] = diasSel[0].fecha.split('-').map(Number);
+    const fin = diasSel[diasSel.length - 1].fecha;
+    const filas: Array<DiaOficina & { label: string; capacidad: number | null }> = [];
+    for (let t = Date.UTC(a0, m0 - 1, d0); ; t += 86400000) {
+      const f = new Date(t).toISOString().slice(0, 10);
+      if (f > fin) break;
+      const d = porFecha.get(f) || armarDia(f, { cod: 0, noCod: 0, ups: 0 }, capSel);
+      filas.push({
+        ...d,
+        label: `${NOMBRE_DIA[diaSemana(f)]} ${fechaCorta(f)}`,
+        capacidad: d.domingo ? null : d.capTotal,
+      });
+    }
+    return filas;
+  }, [diasSel, capSel]);
 
   const columnasResumen = [
     { header: 'Región', value: (r: ResumenOficina) => r.region },
@@ -306,7 +339,9 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
     { header: 'Promedio diario', value: (r: ResumenOficina) => Math.round(r.promedio * 10) / 10 },
     { header: 'Pico', value: (r: ResumenOficina) => r.pico },
     { header: 'Fecha pico', value: (r: ResumenOficina) => r.fechaPico },
-    { header: 'Pico % cap.', value: (r: ResumenOficina) => (r.picoPct === null ? '' : `${r.picoPct.toFixed(0)}%`) },
+    { header: 'Pico % cap. (del día pico)', value: (r: ResumenOficina) => (r.picoPct === null ? '' : `${r.picoPct.toFixed(0)}%`) },
+    { header: 'Mayor % de uso', value: (r: ResumenOficina) => (r.maxPct === null ? '' : `${r.maxPct.toFixed(0)}%`) },
+    { header: 'Fecha mayor % de uso', value: (r: ResumenOficina) => (r.fechaMaxPct ? fechaLarga(r.fechaMaxPct) : '') },
     { header: 'Días excedidos', value: (r: ResumenOficina) => r.diasExcedidos },
     { header: '% días excedidos', value: (r: ResumenOficina) => `${r.pctDiasExcedidos.toFixed(0)}%` },
     { header: 'Guías sobre capacidad', value: (r: ResumenOficina) => Math.round(r.excedente) },
@@ -350,9 +385,9 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
           accentColor="#B45309"
         />
         <KpiCard
-          title="Mayor sobrepaso"
-          value={kpis.peor?.picoPct != null ? `${kpis.peor.picoPct.toFixed(0)}%` : '—'}
-          subtitle={kpis.peor ? `${kpis.peor.oficina} · ${fechaCorta(kpis.peor.fechaPico)}` : 'Sin datos'}
+          title="Mayor % de uso"
+          value={kpis.peor?.maxPct != null ? `${kpis.peor.maxPct.toFixed(0)}%` : '—'}
+          subtitle={kpis.peor ? `${kpis.peor.oficina} · ${fechaLarga(kpis.peor.fechaMaxPct)}` : 'Sin datos'}
           accentColor="#7C3AED"
         />
       </div>
@@ -421,6 +456,7 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
                 <SortableTh label="Prom. diario" sortKey="promedio" currentKey={sortKey} currentDir={sortDir} onSort={requestSort} />
                 <SortableTh label="Pico" sortKey="pico" currentKey={sortKey} currentDir={sortDir} onSort={requestSort} />
                 <SortableTh label="Pico % cap." sortKey="picoPct" currentKey={sortKey} currentDir={sortDir} onSort={requestSort} />
+                <SortableTh label="Mayor % de uso" sortKey="maxPct" currentKey={sortKey} currentDir={sortDir} onSort={requestSort} />
                 <SortableTh label="Días excedidos" sortKey="diasExcedidos" currentKey={sortKey} currentDir={sortDir} onSort={requestSort} />
                 <SortableTh label="% días" sortKey="pctDiasExcedidos" currentKey={sortKey} currentDir={sortDir} onSort={requestSort} />
                 <SortableTh label="Guías sobre cap." sortKey="excedente" currentKey={sortKey} currentDir={sortDir} onSort={requestSort} />
@@ -445,6 +481,15 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
                   <td style={{ color: (r.picoPct ?? 0) > 100 ? COLOR_CAPACIDAD : undefined, fontWeight: (r.picoPct ?? 0) > 100 ? 700 : 400 }}>
                     {r.picoPct === null ? '—' : `${r.picoPct.toFixed(0)}%`}
                   </td>
+                  <td style={{ color: (r.maxPct ?? 0) > 100 ? COLOR_CAPACIDAD : undefined }}>
+                    {r.maxPct === null ? (
+                      '—'
+                    ) : (
+                      <>
+                        {r.maxPct.toFixed(0)}% <span className="text-[var(--vg-text2)]">({fechaLarga(r.fechaMaxPct)})</span>
+                      </>
+                    )}
+                  </td>
                   <td style={{ color: r.diasExcedidos ? COLOR_CAPACIDAD : undefined, fontWeight: r.diasExcedidos ? 700 : 400 }}>
                     {r.diasExcedidos}
                   </td>
@@ -454,7 +499,7 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
               ))}
               {sorted.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="text-center py-4 text-[var(--vg-text2)]">
+                  <td colSpan={11} className="text-center py-4 text-[var(--vg-text2)]">
                     Sin guías COD con Recibido Oficina para las oficinas con capacidad definida.
                   </td>
                 </tr>
@@ -509,9 +554,9 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
         ) : (
           <div style={{ width: '100%', height: 320 }} data-testid="grafica-capacidad">
             <ResponsiveContainer>
-              <ComposedChart data={datosGrafica} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
+              <ComposedChart data={datosGrafica} margin={{ top: 8, right: 16, left: 0, bottom: 24 }}>
                 <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="label" tick={{ fontSize: 10 }} interval="preserveStartEnd" />
+                <XAxis dataKey="label" tick={{ fontSize: 9 }} interval={0} angle={-60} textAnchor="end" height={60} />
                 <YAxis tick={{ fontSize: 10 }} allowDecimals={false} />
                 <Tooltip />
                 <Legend />
@@ -519,7 +564,7 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
                   <Bar key={c.key} dataKey={c.key} name={c.label} stackId="rec" fill={c.color} />
                 ))}
                 <Line
-                  type="stepAfter"
+                  type="linear"
                   dataKey="capacidad"
                   name="Capacidad COD"
                   stroke={COLOR_CAPACIDAD}
