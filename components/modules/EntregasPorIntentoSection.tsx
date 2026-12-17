@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Guia } from '@/lib/types';
-import { esGuiaOriginal, isEntregada, getExcepciones, obtenerRegion } from '@/lib/business-logic';
+import { esGuiaOriginal, isEntregada, getExcepciones, obtenerRegion, tipoDeOficina, normalizarClave } from '@/lib/business-logic';
 import { exportToExcel } from '@/lib/export';
 import { useSortableTable } from '@/lib/useSortableTable';
 import SortableTh from '@/components/SortableTh';
@@ -20,14 +20,24 @@ import KpiCard from '@/components/KpiCard';
 // ============================================================
 
 type Vista = 'cliente' | 'oficina' | 'entidad' | 'region';
+// Oficinas propias vs concesionarios (catálogo de regiones de VIGIA).
+type Tipo = 'oficinas' | 'concesionarios' | 'todos';
+const ETIQUETA_TIPO: Record<Tipo, string> = { oficinas: 'Oficinas', concesionarios: 'Concesionarios', todos: 'Todos' };
 const ETIQUETA: Record<Vista, string> = { cliente: 'Cliente', oficina: 'Oficina Destino', entidad: 'Entidad', region: 'Región' };
 const COLOR_1 = '#0B9B67';
 const COLOR_2 = '#1E3A8A';
 const COLOR_3 = '#B45309';
 const COLOR_4 = '#DC2626';
 
+// Excepciones que NO cuentan como intento fallido (p.ej. fallas del sistema u
+// operación propia, no atribuibles al cliente/destinatario). Por ahora vacío:
+// cuentan TODAS las excepciones. Para excluir una, agrégala aquí (mayúsculas,
+// con o sin acentos), p.ej. ['PERDIDA DE CONEXION'].
+const EXCEPCIONES_QUE_NO_CUENTAN: string[] = [];
+const EXCLUIDAS = new Set(EXCEPCIONES_QUE_NO_CUENTAN.map((e) => normalizarClave(e)));
+
 export function intentosDe(g: Pick<Guia, 'excepcion_1' | 'excepcion_2' | 'excepcion_3' | 'excepcion_4' | 'excepcion_5'>): number {
-  return getExcepciones(g).length + 1;
+  return getExcepciones(g).filter((e) => !EXCLUIDAS.has(normalizarClave(e))).length + 1;
 }
 
 interface Conteo {
@@ -55,8 +65,18 @@ interface Fila extends Conteo {
 
 export default function EntregasPorIntentoSection({ guias }: { guias: Guia[] }) {
   const [vista, setVista] = useState<Vista>('oficina');
+  const [tipo, setTipo] = useState<Tipo>('oficinas');
 
-  const entregadas = useMemo(() => guias.filter((g) => esGuiaOriginal(g) && isEntregada(g.estado_guia)), [guias]);
+  const entregadas = useMemo(
+    () =>
+      guias.filter(
+        (g) =>
+          esGuiaOriginal(g) &&
+          isEntregada(g.estado_guia) &&
+          (tipo === 'todos' || (tipoDeOficina(g.oficina_destino) === 'Concesionario') === (tipo === 'concesionarios'))
+      ),
+    [guias, tipo]
+  );
 
   const total = useMemo(() => {
     const c = vacio();
@@ -117,13 +137,26 @@ export default function EntregasPorIntentoSection({ guias }: { guias: Guia[] }) 
   return (
     <div className="bg-white rounded-lg border border-[var(--vg-border)] p-4" data-testid="entregas-por-intento">
       <div className="flex items-center justify-between flex-wrap gap-2 mb-1">
-        <div className="font-bold text-[12.5px]">Entregas por intento</div>
+        <div className="font-bold text-[12.5px]">Entregas por intento — {ETIQUETA_TIPO[tipo]}</div>
+        <div className="flex items-center gap-2">
+        <div className="flex gap-1 bg-[var(--vg-bg)] p-1 rounded-md" data-testid="selector-tipo-intentos">
+          {(['oficinas', 'concesionarios', 'todos'] as Tipo[]).map((t) => (
+            <button
+              key={t}
+              onClick={() => setTipo(t)}
+              className={`text-[11px] font-semibold px-2.5 py-1 rounded ${tipo === t ? 'bg-white shadow-sm text-[var(--vg-blue)]' : 'text-[var(--vg-text2)]'}`}
+            >
+              {ETIQUETA_TIPO[t]}
+            </button>
+          ))}
+        </div>
         <button
-          onClick={() => exportToExcel(sorted, columnasExport, 'Entregas por intento')}
+          onClick={() => exportToExcel(sorted, columnasExport, `Intentos ${ETIQUETA_TIPO[tipo]}`)}
           className="text-[11.5px] font-semibold px-3 py-1 rounded border border-[var(--vg-border)] bg-white"
         >
           Excel
         </button>
+        </div>
       </div>
       <div className="text-[10.5px] text-[var(--vg-text2)] mb-3">
         Guías originales ENTREGADAS · 1er intento = sin excepciones en la cadena · 2º = 1 excepción · 3er = 2 excepciones · más de 3
