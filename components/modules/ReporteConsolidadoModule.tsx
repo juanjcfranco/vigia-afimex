@@ -10,6 +10,7 @@ import {
   esRetornoAbiertoPorEstado,
   calcularEfectividad,
   obtenerRegion,
+  regionDeReporte,
   obtenerCiclo,
   ORDEN_CICLOS,
   temporalidadPorCampo,
@@ -148,10 +149,10 @@ export default function ReporteConsolidadoModule({
     // un solo número por grupo, sin desglosar cada plaza, para tener un
     // punto de referencia rápido al lado de la efectividad general.
     const guiasOriginalesOficinas = guiasOriginales.filter((g) => {
-      const region = obtenerRegion(g.oficina_destino);
+      const region = regionDeReporte(g.oficina_destino);
       return region !== 'CONCESIONARIOS' && region !== 'VIRTUAL';
     });
-    const guiasOriginalesConcesionarios = guiasOriginales.filter((g) => obtenerRegion(g.oficina_destino) === 'CONCESIONARIOS');
+    const guiasOriginalesConcesionarios = guiasOriginales.filter((g) => regionDeReporte(g.oficina_destino) === 'CONCESIONARIOS');
     const efectividadOficinas = calcularEfectividad(
       guiasOriginalesOficinas.filter((g) => isEntregada(g.estado_guia)).length,
       guiasOriginalesOficinas.filter((g) => g.es_devolucion).length,
@@ -194,13 +195,13 @@ export default function ReporteConsolidadoModule({
     // se muestran en su propia tabla aparte (mismo criterio de score),
     // para no repetir la misma oficina en ambas listas.
     const porOficinaPropia = porOficina.filter((o) => {
-      const region = obtenerRegion(o.key);
+      const region = regionDeReporte(o.key);
       return region !== 'CONCESIONARIOS' && region !== 'VIRTUAL';
     });
     const oficinasAtencion = tomarPorScore(porOficinaPropia, 5, 5);
 
     // Igual, pero acotado a la Región CONCESIONARIOS específicamente.
-    const porOficinaConcesionarios = porOficina.filter((o) => obtenerRegion(o.key) === 'CONCESIONARIOS');
+    const porOficinaConcesionarios = porOficina.filter((o) => regionDeReporte(o.key) === 'CONCESIONARIOS');
     const concesionariosAtencion = tomarPorScore(porOficinaConcesionarios, 5, 5);
 
     // ============================================================
@@ -211,7 +212,7 @@ export default function ReporteConsolidadoModule({
     abiertasLista.forEach((g) => {
       // Excluye Concesionarios y Virtual — mismo criterio que "Oficinas
       // que Requieren Atención": esta tabla es solo de oficinas propias.
-      const region = obtenerRegion(g.oficina_destino);
+      const region = regionDeReporte(g.oficina_destino);
       if (region === 'CONCESIONARIOS' || region === 'VIRTUAL') return;
       const of = g.oficina_destino || 'SIN OFICINA';
       if (!acumOficina[of]) acumOficina[of] = { abiertas: 0, criticas: 0, sumaDias: 0 };
@@ -233,7 +234,7 @@ export default function ReporteConsolidadoModule({
     // Igual, pero acotado a la Región CONCESIONARIOS específicamente.
     const acumConcesionario: Record<string, { abiertas: number; criticas: number; sumaDias: number }> = {};
     abiertasLista.forEach((g) => {
-      if (obtenerRegion(g.oficina_destino) !== 'CONCESIONARIOS') return;
+      if (regionDeReporte(g.oficina_destino) !== 'CONCESIONARIOS') return;
       const of = g.oficina_destino || 'SIN OFICINA';
       if (!acumConcesionario[of]) acumConcesionario[of] = { abiertas: 0, criticas: 0, sumaDias: 0 };
       acumConcesionario[of].abiertas += 1;
@@ -423,7 +424,7 @@ export default function ReporteConsolidadoModule({
 
     const oficinasCriticasPorUmbral = porOficina
       .filter((o) => {
-        const region = obtenerRegion(o.key);
+        const region = regionDeReporte(o.key);
         return (
           region !== 'CONCESIONARIOS' &&
           region !== 'VIRTUAL' &&
@@ -438,7 +439,7 @@ export default function ReporteConsolidadoModule({
     const concesionariosCriticosPorUmbral = porOficina
       .filter(
         (o) =>
-          obtenerRegion(o.key) === 'CONCESIONARIOS' &&
+          regionDeReporte(o.key) === 'CONCESIONARIOS' &&
           o.efectividad !== null &&
           o.efectividad < UMBRAL_CONCESIONARIO_CRITICO &&
           o.total >= VOLUMEN_REPRESENTATIVO
@@ -468,7 +469,7 @@ export default function ReporteConsolidadoModule({
       .filter(([, d]) => d.count >= MINIMO_GUIAS_DIAS_ENTREGA)
       .map(([oficina, d]) => ({
         oficina,
-        region: obtenerRegion(oficina),
+        region: regionDeReporte(oficina),
         promedioDias: Number((d.suma / d.count).toFixed(1)),
         totalGuias: d.count,
       }));
@@ -791,10 +792,10 @@ export default function ReporteConsolidadoModule({
     // Concesionarios y Virtual) y de TODOS los concesionarios juntos —
     // ver mismo cálculo/comentario en el bloque del Resumen más arriba.
     const guiasOriginalesOficinas = guiasOriginales.filter((g) => {
-      const region = obtenerRegion(g.oficina_destino);
+      const region = regionDeReporte(g.oficina_destino);
       return region !== 'CONCESIONARIOS' && region !== 'VIRTUAL';
     });
-    const guiasOriginalesConcesionarios = guiasOriginales.filter((g) => obtenerRegion(g.oficina_destino) === 'CONCESIONARIOS');
+    const guiasOriginalesConcesionarios = guiasOriginales.filter((g) => regionDeReporte(g.oficina_destino) === 'CONCESIONARIOS');
     const efectividadOficinas = calcularEfectividad(
       guiasOriginalesOficinas.filter((g) => isEntregada(g.estado_guia)).length,
       guiasOriginalesOficinas.filter((g) => g.es_devolucion).length,

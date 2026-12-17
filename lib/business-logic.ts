@@ -221,20 +221,10 @@ const REGIONES_POR_OFICINA_RAW: Record<string, string> = {
   'REEXPEDICIONES': 'VIRTUAL',
 };
 
-const REGIONES_POR_OFICINA: Record<string, string> = Object.fromEntries(
-  Object.entries(REGIONES_POR_OFICINA_RAW).map(([k, v]) => [normalizarClave(k), v])
-);
-
-export function obtenerRegion(oficina: string | null | undefined): string {
-  if (!oficina) return 'SIN REGIÓN';
-  return REGIONES_POR_OFICINA[normalizarClave(oficina)] || 'SIN REGIÓN';
-}
-
-// Región GEOGRÁFICA de ciertos concesionarios que en el catálogo de arriba
-// quedan agrupados en 'CONCESIONARIOS'. Se usa en las vistas que muestran la
-// región operativa real (Entregas por intento, Capacidad). NO sustituye a
-// obtenerRegion(): los reportes que separan la región 'CONCESIONARIOS'
-// (Consolidado, Informe) siguen usando el catálogo original.
+// Región GEOGRÁFICA de ciertos concesionarios: en el catálogo de arriba están
+// agrupados bajo 'CONCESIONARIOS', pero para efectos de región operativa
+// pertenecen a la región indicada aquí. Siguen siendo concesionarios (ver
+// esConcesionario / tipoDeOficina): solo cambia la región que se les asigna.
 const REGION_GEOGRAFICA_CONCESIONARIO: Record<string, string> = Object.fromEntries(
   Object.entries({
     'MONTERREY EXT': 'NORESTE',
@@ -247,17 +237,46 @@ const REGION_GEOGRAFICA_CONCESIONARIO: Record<string, string> = Object.fromEntri
   }).map(([k, v]) => [normalizarClave(k), v])
 );
 
-// Devuelve la región geográfica del concesionario si está definida arriba, o
-// null si no (en ese caso la vista decide qué región usar).
+// Concesionarios = las entradas del catálogo marcadas 'CONCESIONARIOS' (aunque
+// luego se les asigne una región geográfica).
+const ES_CONCESIONARIO: Set<string> = new Set([
+  ...Object.entries(REGIONES_POR_OFICINA_RAW)
+    .filter(([, v]) => v === 'CONCESIONARIOS')
+    .map(([k]) => normalizarClave(k)),
+  ...Object.keys(REGION_GEOGRAFICA_CONCESIONARIO),
+]);
+
+const REGIONES_POR_OFICINA: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(REGIONES_POR_OFICINA_RAW).map(([k, v]) => [normalizarClave(k), v])),
+  ...REGION_GEOGRAFICA_CONCESIONARIO,
+};
+
+export function esConcesionario(oficina: string | null | undefined): boolean {
+  return !!oficina && ES_CONCESIONARIO.has(normalizarClave(oficina));
+}
+
+export function obtenerRegion(oficina: string | null | undefined): string {
+  if (!oficina) return 'SIN REGIÓN';
+  return REGIONES_POR_OFICINA[normalizarClave(oficina)] || 'SIN REGIÓN';
+}
+
+// Compatibilidad: devuelve la región geográfica del concesionario si está
+// definida arriba, o null. (obtenerRegion() ya la devuelve directamente.)
 export function regionGeograficaDeConcesionario(oficina: string | null | undefined): string | null {
   if (!oficina) return null;
   return REGION_GEOGRAFICA_CONCESIONARIO[normalizarClave(oficina)] || null;
 }
 
-// Región geográfica de cualquier oficina: la del concesionario si aplica; si
-// no, la del catálogo (obtenerRegion).
 export function obtenerRegionGeografica(oficina: string | null | undefined): string {
-  return regionGeograficaDeConcesionario(oficina) || obtenerRegion(oficina);
+  return obtenerRegion(oficina);
+}
+
+// Región para SEPARAR concesionarios en los reportes: 'CONCESIONARIOS' para
+// cualquier concesionario (aunque su región geográfica sea otra), la región
+// del catálogo para el resto. Úsala donde antes se comparaba contra
+// 'CONCESIONARIOS' para distinguir oficinas propias de concesionarios.
+export function regionDeReporte(oficina: string | null | undefined): string {
+  return esConcesionario(oficina) ? 'CONCESIONARIOS' : obtenerRegion(oficina);
 }
 
 // ============================================================
@@ -327,7 +346,7 @@ export function obtenerAreaResponsable(estado: string | null | undefined): AreaR
 // 'CONCESIONARIOS' es la única señal que ya teníamos para esto — no hay
 // un catálogo de Tipo separado).
 export function tipoDeOficina(oficina: string | null | undefined): 'Oficina' | 'Concesionario' {
-  return obtenerRegion(oficina) === 'CONCESIONARIOS' ? 'Concesionario' : 'Oficina';
+  return esConcesionario(oficina) ? 'Concesionario' : 'Oficina';
 }
 
 // Texto de responsable para el correo de alertas — combina Área
