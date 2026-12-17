@@ -9,6 +9,7 @@ import TopListPanel from '@/components/TopListPanel';
 import { useSortableTable } from '@/lib/useSortableTable';
 import SortableTh from '@/components/SortableTh';
 import KpiCard from '@/components/KpiCard';
+import EntregasPorIntentoSection from '@/components/modules/EntregasPorIntentoSection';
 
 interface FilaEfectividad {
   key: string;
@@ -782,6 +783,8 @@ export default function EfectividadModule({ guias, guiasTendencias }: { guias: G
           )}
         </div>
       )}
+
+      <EntregasPorIntentoSection guias={guias} />
 
       <div className="bg-white rounded-lg border border-[var(--vg-border)] p-4">
         <div className="flex items-center justify-between mb-1 flex-wrap gap-2">
