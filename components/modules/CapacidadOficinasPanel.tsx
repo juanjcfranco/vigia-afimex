@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Guia } from '@/lib/types';
-import { esGuiaOriginal, normalizarClave, tipoDeOficina } from '@/lib/business-logic';
+import { esGuiaOriginal, normalizarClave, tipoDeOficina, regionGeograficaDeConcesionario } from '@/lib/business-logic';
 import { CAPACIDAD_OFICINAS } from '@/lib/capacidadOficinas';
 import {
   ComposedChart,
@@ -148,7 +148,7 @@ export default function CapacidadOficinasPanel({ guias }: { guias: Guia[] }) {
     CAPACIDAD_OFICINAS.forEach((c) =>
       m.set(normalizarClave(c.oficina), {
         oficina: c.oficina,
-        region: c.region,
+        region: regionGeograficaDeConcesionario(c.oficina) || c.region,
         tipo: tipoDeOficina(c.oficina) === 'Concesionario' ? 'concesionarios' : 'oficinas',
         cap: { cod: c.cod, codSab: c.codSab },
       })

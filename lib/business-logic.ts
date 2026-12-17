@@ -230,6 +230,36 @@ export function obtenerRegion(oficina: string | null | undefined): string {
   return REGIONES_POR_OFICINA[normalizarClave(oficina)] || 'SIN REGIÓN';
 }
 
+// Región GEOGRÁFICA de ciertos concesionarios que en el catálogo de arriba
+// quedan agrupados en 'CONCESIONARIOS'. Se usa en las vistas que muestran la
+// región operativa real (Entregas por intento, Capacidad). NO sustituye a
+// obtenerRegion(): los reportes que separan la región 'CONCESIONARIOS'
+// (Consolidado, Informe) siguen usando el catálogo original.
+const REGION_GEOGRAFICA_CONCESIONARIO: Record<string, string> = Object.fromEntries(
+  Object.entries({
+    'MONTERREY EXT': 'NORESTE',
+    'CHIHUAHUA EXTENDIDAS': 'NOROESTE',
+    'TORREON EXT': 'NOROESTE',
+    'PARRAS COAH': 'NOROESTE',
+    'CIUDAD VALLES EXT': 'NORTE CENTRO',
+    'MATEHUALA': 'NORTE CENTRO',
+    'MATEHUALA EXT': 'NORTE CENTRO',
+  }).map(([k, v]) => [normalizarClave(k), v])
+);
+
+// Devuelve la región geográfica del concesionario si está definida arriba, o
+// null si no (en ese caso la vista decide qué región usar).
+export function regionGeograficaDeConcesionario(oficina: string | null | undefined): string | null {
+  if (!oficina) return null;
+  return REGION_GEOGRAFICA_CONCESIONARIO[normalizarClave(oficina)] || null;
+}
+
+// Región geográfica de cualquier oficina: la del concesionario si aplica; si
+// no, la del catálogo (obtenerRegion).
+export function obtenerRegionGeografica(oficina: string | null | undefined): string {
+  return regionGeograficaDeConcesionario(oficina) || obtenerRegion(oficina);
+}
+
 // ============================================================
 // Catálogo Ciclo (agregado ago-2026, desde CICLOS.xlsx): mapea cada
 // Estado_Guia a la etapa del proceso (ciclo) en la que se encuentra.

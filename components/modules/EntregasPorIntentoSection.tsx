@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Guia } from '@/lib/types';
-import { esGuiaOriginal, isEntregada, getExcepciones, obtenerRegion, tipoDeOficina, normalizarClave } from '@/lib/business-logic';
+import { esGuiaOriginal, isEntregada, getExcepciones, obtenerRegionGeografica, tipoDeOficina, normalizarClave } from '@/lib/business-logic';
 import { exportToExcel } from '@/lib/export';
 import { useSortableTable } from '@/lib/useSortableTable';
 import SortableTh from '@/components/SortableTh';
@@ -93,7 +93,7 @@ export default function EntregasPorIntentoSection({ guias }: { guias: Guia[] }) 
             ? g.oficina_destino
             : vista === 'entidad'
               ? g.entidad_destinatario
-              : obtenerRegion(g.oficina_destino);
+              : obtenerRegionGeografica(g.oficina_destino);
       return (v || '').trim() || 'SIN DATO';
     };
     const grupos = new Map<string, Conteo>();
