@@ -194,6 +194,7 @@ const REGIONES_POR_OFICINA_RAW: Record<string, string> = {
   'PARRAL': 'NOROESTE',
   'TORREON': 'NOROESTE',
   'LEON': 'NORTE CENTRO',
+  'CIUDAD DE MEXICO': 'NORTE CENTRO',
   'CIUDAD VALLES': 'NORTE CENTRO',
   'SAN LUIS POTOSI': 'NORTE CENTRO',
   'SAN LUIS POTOSI CENTRO': 'NORTE CENTRO',
@@ -1201,8 +1202,18 @@ export function topCiudadesPorDiasEntrega(
   guias: Guia[],
   top: number = 5,
   minGuias: number = 5
-): Array<{ ciudad: string; cp: string | null; promedioDias: number; totalGuias: number }> {
-  const grupos: Record<string, { cps: Record<string, number>; dias: number[] }> = {};
+): Array<{
+  ciudad: string;
+  cp: string | null;
+  promedioDias: number;
+  totalGuias: number;
+  // Cifras PROPIAS del CP principal (solo las guías de ese CP) — son las
+  // mismas que muestra topCodigosPostalesPorDiasEntrega() para ese CP.
+  // promedioDias/totalGuias son de TODA la ciudad (todos sus CP).
+  cpGuias: number;
+  cpPromedioDias: number | null;
+}> {
+  const grupos: Record<string, { cps: Record<string, number[]>; dias: number[] }> = {};
   guias
     .filter((g) => esGuiaOriginal(g))
     .forEach((g) => {
@@ -1213,17 +1224,20 @@ export function topCiudadesPorDiasEntrega(
       if (!grupos[ciudad]) grupos[ciudad] = { cps: {}, dias: [] };
       grupos[ciudad].dias.push(dias);
       const cp = (g.cp_destinatario || '').trim();
-      if (cp) grupos[ciudad].cps[cp] = (grupos[ciudad].cps[cp] || 0) + 1;
+      if (cp) (grupos[ciudad].cps[cp] ||= []).push(dias);
     });
 
   return Object.entries(grupos)
     .map(([ciudad, { cps, dias }]) => {
-      const cpMasFrecuente = Object.entries(cps).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+      const cpPrincipal = Object.entries(cps).sort((a, b) => b[1].length - a[1].length)[0];
+      const cpDias = cpPrincipal?.[1] ?? [];
       return {
         ciudad,
-        cp: cpMasFrecuente,
+        cp: cpPrincipal?.[0] ?? null,
         promedioDias: Number((dias.reduce((s, d) => s + d, 0) / dias.length).toFixed(1)),
         totalGuias: dias.length,
+        cpGuias: cpDias.length,
+        cpPromedioDias: cpDias.length ? Number((cpDias.reduce((s, d) => s + d, 0) / cpDias.length).toFixed(1)) : null,
       };
     })
     .filter((f) => f.totalGuias >= minGuias)
