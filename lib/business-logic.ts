@@ -271,12 +271,14 @@ export function obtenerRegionGeografica(oficina: string | null | undefined): str
   return obtenerRegion(oficina);
 }
 
-// Región para SEPARAR concesionarios en los reportes: 'CONCESIONARIOS' para
-// cualquier concesionario (aunque su región geográfica sea otra), la región
-// del catálogo para el resto. Úsala donde antes se comparaba contra
-// 'CONCESIONARIOS' para distinguir oficinas propias de concesionarios.
+// Región que usan los reportes (Consolidado, Resumen Ejecutivo, Informe) para
+// agrupar oficinas: la región del catálogo. Los concesionarios con región
+// geográfica asignada (Monterrey Ext, Chihuahua Ext, Torreón Ext, Parras,
+// Ciudad Valles Ext, Matehuala y Matehuala Ext) cuentan dentro de su región y
+// ya NO en el bloque 'CONCESIONARIOS'; el resto de concesionarios sigue ahí.
+// (esConcesionario / tipoDeOficina conservan el tipo de plaza aparte.)
 export function regionDeReporte(oficina: string | null | undefined): string {
-  return esConcesionario(oficina) ? 'CONCESIONARIOS' : obtenerRegion(oficina);
+  return obtenerRegion(oficina);
 }
 
 // ============================================================
